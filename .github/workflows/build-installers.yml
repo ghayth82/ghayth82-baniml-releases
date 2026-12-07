@@ -1,0 +1,81 @@
+name: Build BaniML installers
+
+# The source code lives in the private repository ghayth82/ghayth82-baniml.
+# This public repository only builds it and publishes the installers.
+# Secret BANIML_SOURCE_TOKEN: a read-only token for the private repository.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or tag of the private source to build"
+        required: false
+        default: "main"
+      dl_pack:
+        description: "Also build the offline deep learning pack (CPU)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Enable long paths
+        run: git config --system core.longpaths true
+
+      - uses: actions/checkout@v5
+        with:
+          repository: ghayth82/ghayth82-baniml
+          ref: ${{ inputs.ref || 'main' }}
+          token: ${{ secrets.BANIML_SOURCE_TOKEN }}
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Bundle Python and core libraries
+        shell: pwsh
+        run: ./scripts/prepare-python.ps1
+
+      - name: Engine tests (bundled Python)
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "engine"
+          ./src-tauri/python/python.exe -m pip install pytest --no-warn-script-location
+          ./src-tauri/python/python.exe -m pytest engine/tests -q -x -k "not build_exe"
+
+      - name: Install frontend packages
+        run: bun install
+
+      - name: Build installer
+        uses: tauri-apps/tauri-action@v0
+        with:
+          args: --bundles nsis
+
+      - name: Build deep learning pack
+        if: ${{ inputs.dl_pack }}
+        shell: pwsh
+        run: ./scripts/build-dl-pack.ps1 -Variant cpu
+
+      - name: Version
+        id: v
+        shell: pwsh
+        run: |
+          $v = (Get-Content package.json | ConvertFrom-Json).version
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: ${{ github.repository }}
+          tag_name: v${{ steps.v.outputs.version }}
+          name: BaniML ${{ steps.v.outputs.version }}
+          body_path: src/content/release-notes/${{ steps.v.outputs.version }}.md
+          files: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            BaniML-DeepLearning-Pack-*.zip
