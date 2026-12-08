@@ -14,6 +14,10 @@ on:
         description: "Also build the offline deep learning pack (CPU)"
         type: boolean
         default: true
+      ocr_pack:
+        description: "Also build the Arabic OCR pack (Tesseract) for scanned PDFs and pictures"
+        type: boolean
+        default: true
       models_pack:
         description: "Also build the offline models packs (ready AI models)"
         type: boolean
@@ -75,6 +79,12 @@ jobs:
         shell: pwsh
         run: ./scripts/build-dl-pack.ps1 -Variant cpu
 
+      - name: Build Arabic OCR pack
+        if: ${{ inputs.ocr_pack }}
+        continue-on-error: true
+        shell: pwsh
+        run: ./scripts/build-ocr-pack.ps1
+
       - name: Version
         id: v
         shell: pwsh
@@ -92,6 +102,7 @@ jobs:
           files: |
             src-tauri/target/release/bundle/nsis/*-setup.exe
             BaniML-DeepLearning-Pack-*.zip
+            BaniML-OCR-Arabic.zip
 
   models:
     # Ready AI models, bundled so BaniML can install them with no internet (Settings › Models › install from file).
