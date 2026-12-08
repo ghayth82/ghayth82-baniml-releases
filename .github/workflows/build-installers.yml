@@ -18,12 +18,21 @@ on:
         description: "Also build the offline models packs (ready AI models)"
         type: boolean
         default: true
+      packs_preview:
+        description: "Only build the models packs and publish them to the 'packs-preview' pre-release (for testing)"
+        type: boolean
+        default: false
+      packs_only:
+        description: "With packs_preview: build only packs whose name contains this text (empty = all)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
 
 jobs:
   windows:
+    if: ${{ !inputs.packs_preview }}
     runs-on: windows-latest
     steps:
       - name: Enable long paths
@@ -87,7 +96,7 @@ jobs:
   models:
     # Ready AI models, bundled so BaniML can install them with no internet (Settings › Models › install from file).
     needs: windows
-    if: ${{ inputs.models_pack }}
+    if: ${{ always() && inputs.models_pack && (needs.windows.result == 'success' || inputs.packs_preview) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -104,16 +113,27 @@ jobs:
       - name: Build models packs
         run: |
           pip install huggingface_hub
-          python scripts/build_models_pack.py dist-models
+          python scripts/build_models_pack.py dist-models "${{ inputs.packs_only }}"
           rm -rf dist-models/work
           ls -la dist-models
       - name: Version
         id: v
         run: echo "version=$(python -c 'import json;print(json.load(open("package.json"))["version"])')" >> "$GITHUB_OUTPUT"
       - name: Add packs to the release
+        if: ${{ !inputs.packs_preview }}
         uses: softprops/action-gh-release@v2
         with:
           repository: ${{ github.repository }}
           tag_name: v${{ steps.v.outputs.version }}
+          files: dist-models/*.zip
+      - name: Publish packs preview (testing only)
+        if: ${{ inputs.packs_preview }}
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: ${{ github.repository }}
+          tag_name: packs-preview
+          name: Packs preview (testing)
+          prerelease: true
+          body: Test build of the models packs. Not a release.
           files: dist-models/*.zip
 
